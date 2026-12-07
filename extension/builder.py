@@ -60,6 +60,19 @@ def _cleanup(collection):
     bpy.data.collections.remove(collection)
 
 
+def _size_empties(collection, asset_collection):
+    """Shrink anchor empties' display size to ~5% of the asset's largest bbox dimension."""
+    pts = [obj.matrix_world @ Vector(c) for obj in asset_collection.all_objects
+           if obj.type != "EMPTY" for c in obj.bound_box]
+    if not pts:
+        return
+    extent = max(max(p[i] for p in pts) - min(p[i] for p in pts) for i in range(3))
+    size = max(0.05 * extent, 0.005)
+    for obj in collection.all_objects:
+        if obj.type == "EMPTY":
+            obj.empty_display_size = size
+
+
 def build_part(manifest_part, asset_collection, anchors, timeout=10.0):
     part_id = manifest_part["part_id"]
     func_name = f"build_{part_id}"
@@ -93,6 +106,7 @@ def build_part(manifest_part, asset_collection, anchors, timeout=10.0):
         if fired:  # deadline hit but the exception was swallowed by generated code
             raise _Deadline()
         bpy.context.view_layer.update()
+        _size_empties(collection, asset_collection)
         found = {}
         for name in manifest_part.get("anchor_points") or {}:
             pattern = re.compile(re.escape(name) + r"(\.\d+)?")

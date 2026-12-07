@@ -2,10 +2,60 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sallie 3D</title>
-<script type="importmap">{"imports":{}}</script>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}</script>
+<script type="module" src="./app.js"></script>
 </head>
 <body>
-<p>Sallie 3D web app (placeholder).</p>
+<aside id="side">
+  <h1>Sallie 3D</h1>
+  <div id="conn" class="conn off">Blender disconnected</div>
+  <div id="status"></div>
+  <div id="error" hidden></div>
+
+  <section>
+    <h2>Reference images</h2>
+    <div id="drop" class="drop">Drop, paste or choose images (max 4)</div>
+    <input id="file" type="file" accept="image/*" multiple hidden>
+    <div class="row">
+      <button id="add-image" type="button">Add image</button>
+      <button id="clear-images" type="button">Clear</button>
+    </div>
+    <div id="tray"></div>
+  </section>
+
+  <section>
+    <h2>Prompt</h2>
+    <textarea id="prompt" rows="4" maxlength="2000" placeholder="Describe what to make or change"></textarea>
+    <div class="row">
+      <button id="generate" type="button" class="primary">Generate 3D</button>
+      <button id="swap" type="button">Swap Selected Part</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Parts</h2>
+    <div id="parts" class="parts"><span class="muted">No assets yet</span></div>
+  </section>
+
+  <section>
+    <h2>Lighting</h2>
+    <div class="row">
+      <button id="pick-light" type="button">Pick Light</button>
+      <button id="gen-light" type="button">Generate Lighting</button>
+    </div>
+    <div id="pick" hidden>
+      <p class="muted">Pick a thumbnail, then click where the light comes from.</p>
+      <div id="pick-thumbs" class="row"></div>
+      <div id="pick-box"><img id="pick-img" alt="Reference image"><div id="pick-marker" hidden></div></div>
+    </div>
+  </section>
+</aside>
+<main id="stage">
+  <canvas id="viewer"></canvas>
+  <div id="empty" class="muted">Waiting for scene from Blender</div>
+</main>
 </body>
 </html>

@@ -62,11 +62,39 @@ Progress and errors show in the panel's status line.
 Matches the lighting of a reference image. Claude returns JSON only (light type, colors, softness, key/fill ratio). No code from the model is executed. The light direction comes from your click.
 
 1. Stage the reference image in the tray (Add Screenshot or Add Image File).
-2. Click **Pick Light**. The image opens in an Image Editor window. Click the brightest spot on the image. Esc or right-click cancels. The pick window closes itself afterwards.
+2. Click **Pick Light Point**. The image opens in an Image Editor window. Click the brightest spot on the image. Esc or right-click cancels. The pick window closes itself afterwards.
 3. Select any object of a Sallie asset. **Generate Lighting** stays greyed out until a point is picked, and it needs a selected Sallie asset and a staged image.
 4. Click **Generate Lighting**. It creates the `<asset>_lighting` collection. Running it again replaces that collection.
 
 It also assigns `Sallie_World` to the scene, replacing the current world. Lighting does not clear the tray (only Generate 3D does).
+
+## Web App
+
+A local browser UI for the same features, with a live orbitable 3D view of the scene. It runs only on your machine. The sidecar serves it at `http://127.0.0.1:8765/app/`.
+
+**Open it:** start the sidecar, then click **Open Web App** in the Sallie 3D panel (the box at the bottom). Your browser opens with a launch link. The link works once, so reload from the panel button to get a fresh one (the sidecar also prints one at startup, valid 5 minutes). **Disconnect Web App** stops the link to Blender. Online Access must be on.
+
+**Controls** (the header shows whether Blender is connected):
+
+- **Reference images**: drop, paste or choose up to 4 images. Add image, Clear, and the X on a thumbnail work like the tray in Blender.
+- **Prompt**: the same shared prompt as in Blender.
+- **Generate 3D**: builds a new asset at the 3D cursor from the tray and prompt.
+- **Swap Selected Part**: regenerates the selected part from the tray and prompt.
+- **Parts**: lists each asset and its parts. Click a part (or click it in the 3D view) to select it, in the browser and in Blender.
+- **Pick Light**: choose a reference image and click its brightest spot.
+- **Generate Lighting**: lights the selected asset (or the first one) using the point you picked and your current 3D view angle.
+- **3D view**: orbit, zoom and pan with the mouse. It shows a GLB export of the Blender scene and refreshes after edits.
+
+**Blender stays the source of truth.** The browser only sends commands (never code) and draws what Blender reports. Blender applies each command, so every change shows up in the scene and the file you save.
+
+**Security:** the sidecar listens on `127.0.0.1` only. The launch link is single use and trades for a separate session token that the page keeps for the tab only. Every call needs that token. Requests from other sites or with a foreign Host header are rejected, so a web page you visit can't drive the app.
+
+**Limits:**
+
+- Area lights are not in the GLB view yet. Sun lights and the world are, so lighting results can look different from Blender.
+- Changes made from the browser are not in Blender's undo history.
+- With an empty tray, Generate 3D from the browser still stages the clipboard image first.
+- Not every browser state is tested yet. Materials and textures are not in the web app yet.
 
 ## Security notes
 

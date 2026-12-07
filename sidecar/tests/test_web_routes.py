@@ -1,4 +1,6 @@
 import hashlib
+import json
+import re
 import base64
 import socket
 import threading
@@ -215,3 +217,55 @@ def test_sse_delivers_latest_state_then_result(live):
 
 def test_sse_requires_web_token(live):
     assert httpx.get(f"{live}/api/web/events", headers=AUTH).status_code == 401
+
+
+WEBAPP = main.WEBAPP_DIR
+IMPORT_RE = re.compile(r"""(?:\bfrom\s+|\bimport\s*\(?\s*)["']([^"']+)["']""")
+
+
+def resolve_import(spec, base, importmap):
+    """Map an import specifier from file `base` to a path under WEBAPP (None if external)."""
+    imports = importmap["imports"]
+    if spec in imports:
+        return (WEBAPP / imports[spec]).resolve()
+    for prefix, target in imports.items():
+        if prefix.endswith("/") and spec.startswith(prefix):
+            return (WEBAPP / (target + spec[len(prefix):])).resolve()
+    assert spec.startswith((".", "/")), f"unmapped bare import {spec!r} in {base.name}"
+    return (base.parent / spec).resolve()
+
+
+def test_static_js_mime_type(c):
+    for name in ("app.js", "viewer.js", "vendor/three/three.module.js"):
+        r = c.get(f"/app/{name}")
+        assert r.status_code == 200
+        assert r.headers["content-type"].split(";")[0] in ("text/javascript", "application/javascript")
+    assert c.get("/app/style.css").headers["content-type"].startswith("text/css")
+
+
+def test_webapp_references_resolve():
+    html = (WEBAPP / "index.html").read_text()
+    importmap = json.loads(main.IMPORTMAP.search(html).group(1))
+    assert "<script>" not in html and "onclick=" not in html and "style=" not in html
+    refs = re.findall(r'<script[^>]*\ssrc="([^"]+)"', html) + re.findall(r'<link[^>]*\shref="([^"]+)"', html)
+    assert "./app.js" in refs
+    index = WEBAPP / "index.html"
+    seen, todo = set(), []
+    for ref in refs:
+        assert not ref.startswith(("http:", "https:", "//")), ref
+        todo.append((WEBAPP / ref).resolve())
+    for target in importmap["imports"].values():
+        assert (WEBAPP / target).resolve().exists(), target
+    while todo:
+        path = todo.pop()
+        assert path.is_relative_to(WEBAPP.resolve()) and path.is_file(), f"missing {path}"
+        if path in seen or path.suffix != ".js":
+            continue
+        seen.add(path)
+        vendored = "vendor" in path.relative_to(WEBAPP.resolve()).parts
+        for spec in IMPORT_RE.findall(path.read_text()):
+            if vendored and not spec.startswith((".", "three")):
+                continue  # comments/docs in third-party code
+            assert not spec.startswith(("http:", "https:", "//")), f"{spec} in {path.name}"
+            todo.append(resolve_import(spec, path, importmap))
+    assert {WEBAPP / "app.js", WEBAPP / "viewer.js"} <= {p.resolve() for p in seen}

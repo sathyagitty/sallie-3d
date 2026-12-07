@@ -91,7 +91,10 @@ def _stage_image(cmd):
     path = Path(operators._repo_path()) / "workspace" / "refs" / ref
     if not path.is_file():
         raise ValueError("No such uploaded image")
-    return operators.stage_file(path)
+    error = operators.stage_file(path)
+    if error is None:
+        path.unlink(missing_ok=True)  # Blender keeps its own copy (uuid.png)
+    return error
 
 
 def _remove_image(cmd):
@@ -116,7 +119,7 @@ def _generate(cmd):
     wm = bpy.context.window_manager
     if not operators.staged() and not wm.sallie_prompt.strip():
         return "Add an image or type a prompt"
-    return operators.start_generate(tuple(bpy.context.scene.cursor.location))
+    return operators.start_generate(tuple(bpy.context.scene.cursor.location), use_clipboard=False)
 
 
 def _select_part(cmd):
@@ -158,6 +161,9 @@ DISPATCH = {
 }
 
 
+# Undo: scene edits happen when async jobs finish (operators._handle*, timer-driven, same as the
+# Blender buttons), not in dispatch. An undo_push there could snapshot a mid-reveal scene and
+# cannot be verified headless, so web-applied changes bypass undo like the button path (documented).
 def dispatch(cmd):
     """Apply one command dict on the main thread. Returns {"id", "ok", "error"}, or None without a usable id."""
     cid = cmd.get("id") if isinstance(cmd, dict) else None
@@ -207,6 +213,12 @@ class Bridge:
         self.repo = str(repo_path)
         self.stop_event = stop = threading.Event()  # fresh per start so a straggler thread stays stopped
         self.running = True
+        for q in (self.inbound, self.outbound):  # drop leftovers from a previous run
+            while not q.empty():
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    break
         self.mark_dirty()
         self._threads = [threading.Thread(target=self._poll_loop, args=(stop,), daemon=True),
                          threading.Thread(target=self._push_loop, args=(stop,), daemon=True)]
@@ -254,6 +266,8 @@ class Bridge:
             try:
                 data = self._request("poll", "GET", f"/api/web/blender/commands?wait={POLL_WAIT_S}")
                 self.connected = True
+                if stop.is_set():
+                    break
                 for cmd in data.get("commands", []):
                     self.inbound.put(cmd)
             except Exception:

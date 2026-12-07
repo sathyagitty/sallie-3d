@@ -68,8 +68,9 @@ check([p["part_id"] for p in st["assets"][0]["parts"]] == ["base", "top"], "both
 check(st["assets"][0]["parts"][1]["parent"] == "base", "parent link")
 check("base_obj" in st["assets"][0]["parts"][0]["objects"], "object names")
 check(st["selection"] == {"asset": "cubes", "part_id": "base"}, "selection")
-check(st["lights"][0]["type"] == "AREA" and st["lights"][0]["size"] > 0.69
-      and st["lights"][0]["position"] == [1.0, 3.0, -2.0], "area light data in glTF coords")
+fill = next(l for l in st["lights"] if l["name"] == "Fill")  # all visible lights are listed (factory scene has one too)
+check(fill["type"] == "AREA" and fill["size"] > 0.69 and fill["position"] == [1.0, 3.0, -2.0]
+      and fill["collection"] == "cubes_lighting", "area light data in glTF coords")
 check(st["world"]["strength"] == 0.5, "world")
 check(st["tray"] == [] and st["light_point"] is None and st["busy"] is False, "tray/busy defaults")
 

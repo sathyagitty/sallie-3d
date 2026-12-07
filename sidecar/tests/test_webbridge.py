@@ -171,3 +171,25 @@ def test_session_cap_evicts_oldest():
     toks = [b.redeem_launch_code(b.new_launch_code(60)) for _ in range(5)]
     assert not b.check_web_token(toks[0])
     assert all(b.check_web_token(t) for t in toks[1:])
+
+
+def test_session_lru_and_idle_ttl():
+    now = [0.0]
+    b = Bridge(clock=lambda: now[0])
+    toks = [b.redeem_launch_code(b.new_launch_code(60)) for _ in range(4)]
+    assert b.check_web_token(toks[0])  # refresh the oldest: it must survive the next login
+    b.redeem_launch_code(b.new_launch_code(60))
+    assert b.check_web_token(toks[0]) and not b.check_web_token(toks[1])
+    now[0] += 9 * 3600
+    assert not b.check_web_token(toks[0])
+
+
+def test_stale_commands_dropped():
+    async def go():
+        now = [0.0]
+        b = Bridge(clock=lambda: now[0])
+        b.enqueue(parse_command({"type": "clear_images"}))
+        now[0] += 31
+        b.enqueue(parse_command({"type": "generate"}))
+        return await b.take(0)
+    assert [c["type"] for c in asyncio.run(go())] == ["generate"]

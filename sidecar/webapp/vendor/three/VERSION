@@ -1,0 +1,19 @@
+three 0.187.0 (MIT, see LICENSE)
+tarball: https://registry.npmjs.org/three/-/three-0.187.0.tgz
+tarball sha256: ff540832ded0cfe919764d24a3d88f3e2a05f23303f876423e4f893841e90728
+npm dist.integrity (sha512, verified): sha512-Qiu7R+Cmh8CstZsY1uJOSWnVlfo7ZtNLV7mF8Jltk3LB3AtDu9cRZlcnRKkAk8Y4z6KKw35z7Y7Urd7jWY8etA==
+npm dist.shasum (sha1, verified): face29ee2de9bcc31a1b573a76f224e35e0b2894
+Note: 0.187.0 ships no minified build; unminified build/three.module.js + build/three.core.js (imported by ./three.core.js) are used unchanged.
+Files (sha256):
+104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341  three.module.js
+613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578  three.core.js
+8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc  LICENSE
+e7fca2fe9e7670a828af9b28084669a5909445b7f36f1f26cee9bf8f2961c32c  addons/controls/OrbitControls.js
+55f466192cc84298755a424c5e040345006b2ee1455589b3b54126c2ea4123f4  addons/environments/RoomEnvironment.js
+532ac726e120039acbcd6cf54328c57acbf7b438176afaa6951257126d11bff1  addons/loaders/GLTFLoader.js
+7bda2a8ba836b2bcf67cb938d4b9e1bb5d1b1bc616817103ed858c0b58296ce7  addons/utils/BufferGeometryUtils.js
+b1632a703206c3d830de9fcbe515696770d04b71a15ee6b50afa6d2c3298c86f  addons/utils/SkeletonUtils.js
+6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1  addons/lights/RectAreaLightTexturesLib.js
+494fef2d731ff1689050cc6040ad78d927c22b9125a12f532beb0374c2811c6e  addons/lights/RectAreaLightUniformsLib.js
+(addons/lights/* added in T62 from the same verified tarball: examples/jsm/lights/RectAreaLightUniformsLib.js and its import RectAreaLightTexturesLib.js, unchanged)
+Importmap: {"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/"}}

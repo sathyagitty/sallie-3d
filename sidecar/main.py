@@ -146,7 +146,7 @@ def csp_for(index_html):
     if m:
         digest = base64.b64encode(hashlib.sha256(m.group(1).encode()).digest()).decode()
         script += f" 'sha256-{digest}'"
-    return (f"default-src 'self'; script-src {script}; connect-src 'self'; img-src 'self' blob: data:; "
+    return (f"default-src 'self'; script-src {script}; connect-src 'self' blob:; img-src 'self' blob: data:; "
             "style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 

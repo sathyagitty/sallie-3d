@@ -25,7 +25,8 @@ You estimate the lighting of a reference image so a 3D asset can be lit to match
 - key.softness: 0 for crisp, hard-edged shadows, 1 for very diffuse shadows. key.intensity: overall brightness of the key light, 1.0 is a typical well-lit scene.
 - fill: the color of the light in the shadows and its strength relative to the key (ratio 0 = black shadows, 1 = as bright as the key, so low contrast).
 - rim: set an object when you see a bright edge or backlight separating the subject from the background; otherwise null. Its ratio is relative to the key.
-- world: the ambient color and strength of the surroundings (sky, room, backdrop).
+- world: the ambient color and strength of the surroundings (sky, room, backdrop). It is only a faint ambient tint (the extension caps strength at about 0.2), so pick the color well and keep strength low (0.05-0.2); the key light and the click decide the look.
+- Prefer a low fill ratio (0.1-0.3, capped at 0.3) so the lit side and the shadow side are clearly different.
 
 # Example
 

@@ -2,7 +2,7 @@
 
 build_state() returns plain JSON-serializable data (no bpy objects). Light vectors are in
 glTF Y-up coordinates (Blender (x, y, z) -> (x, z, -y)) because the viewer rebuilds AREA
-lights itself (the GLB exporter drops them).
+lights itself (the GLB is exported without lights, so every visible light comes from state).
 """
 import os
 
@@ -74,11 +74,9 @@ def _light_entry(obj, coll_name):
 
 
 def _lights():
-    out = []
-    for coll in bpy.data.collections:
-        if coll.name.endswith("_lighting"):
-            out.extend(_light_entry(o, coll.name) for o in coll.all_objects if o.type == "LIGHT")
-    return out
+    # All visible lights: the GLB is exported without lights (web_export), the viewer builds them.
+    return [_light_entry(o, o.users_collection[0].name if o.users_collection else "")
+            for o in bpy.context.scene.objects if o.type == "LIGHT" and o.visible_get()]
 
 
 def _world():

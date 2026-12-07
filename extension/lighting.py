@@ -9,6 +9,16 @@ from mathutils import Vector
 
 WORLD_NAME = "Sallie_World"
 
+# Effective (applied) limits, tighter than clamp_spec, so the key light decides the look.
+# Calibrated in Cycles: an AREA light of P watts at distance d gives ~0.3*P/d^2 W/m2 on a
+# surface facing it, so P = KEY_IRRADIANCE/0.3 * d^2 and a 0.4 m and a 2 m asset expose alike.
+KEY_IRRADIANCE = 3.0
+MAX_KEY_INTENSITY = 2.0
+MAX_FILL_RATIO = 0.3
+MAX_RIM_RATIO = 1.0
+MAX_WORLD_STRENGTH = 0.2
+FILL_DISTANCE_SCALE = 1.4
+
 
 class LightingError(Exception):
     pass
@@ -155,30 +165,36 @@ def apply_lighting(asset_coll, spec, u, v, view_rot):
     bpy.context.scene.collection.children.link(coll)
 
     key, fill, rim = spec["key"], spec["fill"], spec["rim"]
-    base = key["intensity"] * 100.0 * dist * dist
-    size = (0.1 + (1.5 - 0.1) * key["softness"]) * diag
+    intensity = min(key["intensity"], MAX_KEY_INTENSITY)
+    watts = intensity * KEY_IRRADIANCE / 0.3  # W per m^2 of distance^2
+    size = (0.1 + (1.0 - 0.1) * key["softness"]) * diag
 
     klight = _add_light(coll, "Key", key["type"], key["color"],
-                        key["intensity"] * 3.0 if key["type"] == "SUN" else base,
+                        intensity * KEY_IRRADIANCE if key["type"] == "SUN" else watts * dist * dist,
                         center + kd * dist, center)
     if key["type"] == "SUN":
         klight.angle = math.radians(0.5 + (30.0 - 0.5) * key["softness"])
     else:
         klight.size = size
 
-    # Fill: mirror the key across the view-up plane (opposite side horizontally).
+    # Fill: opposite side horizontally, lower than the key, farther away and wider.
     kr = kd.dot(right)
+    ku = kd.dot(up)
     fr = -kr if abs(kr) > 0.35 else -math.copysign(0.35, kr if kr else 1.0)
-    fd = (fr * right + 0.5 * kd.dot(up) * up + kd.dot(toward) * toward).normalized()
-    flight = _add_light(coll, "Fill", "AREA", fill["color"], base * fill["ratio"],
-                        center + fd * dist, center)
-    flight.size = size * 1.5
+    fd = (fr * right + (0.3 * ku if ku > 0 else ku) * up + kd.dot(toward) * toward).normalized()
+    fdist = dist * FILL_DISTANCE_SCALE
+    flight = _add_light(coll, "Fill", "AREA", fill["color"],
+                        watts * min(fill["ratio"], MAX_FILL_RATIO) * fdist * fdist,
+                        center + fd * fdist, center)
+    flight.size = size * 2.0
 
     if rim is not None:
         rd = (-0.8 * toward + 0.6 * up).normalized()
-        rlight = _add_light(coll, "Rim", "AREA", rim["color"], base * rim["ratio"],
+        rlight = _add_light(coll, "Rim", "AREA", rim["color"],
+                            watts * min(rim["ratio"], MAX_RIM_RATIO) * dist * dist,
                             center + rd * dist, center)
         rlight.size = size
 
-    _set_world(spec["world"])
+    world = dict(spec["world"], strength=min(spec["world"]["strength"], MAX_WORLD_STRENGTH))
+    _set_world(world)
     return coll

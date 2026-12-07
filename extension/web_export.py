@@ -40,7 +40,7 @@ def export_glb(dest):
         dest.parent.mkdir(parents=True, exist_ok=True)
         result = bpy.ops.export_scene.gltf(
             filepath=str(tmp), export_format='GLB', use_visible=True, export_apply=True,
-            export_lights=True, export_import_convert_lighting_mode='SPEC',
+            export_lights=False, export_import_convert_lighting_mode='SPEC',
             export_cameras=False, export_animations=False, export_extras=False,
             export_yup=True, export_image_format='AUTO')
         if 'FINISHED' not in result:

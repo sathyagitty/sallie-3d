@@ -283,7 +283,7 @@ def _handle(event, data, location):
         _set_status(msg)
 
 
-def start_generate(location):
+def start_generate(location, use_clipboard=True):
     """Start a generate job from the tray (or clipboard) and the shared prompt. Returns an error string or None."""
     error = _busy_error()
     if error:
@@ -291,7 +291,7 @@ def start_generate(location):
     repo = _repo_path()
     prompt = bpy.context.window_manager.sallie_prompt.strip()
     try:
-        if not _tray:
+        if not _tray and use_clipboard:
             try:
                 _stage_clipboard()
             except (clipboard.ClipboardError, OSError):

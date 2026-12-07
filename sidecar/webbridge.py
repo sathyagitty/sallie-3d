@@ -18,6 +18,8 @@ MAX_SUBSCRIBERS = 4
 MAX_WEB_SESSIONS = 4
 SUBSCRIBER_QUEUE_SIZE = 64
 BRIDGE_TIMEOUT_S = 5.0
+COMMAND_MAX_AGE_S = 30.0
+SESSION_IDLE_TTL_S = 8 * 3600.0
 
 Name = Annotated[str, Field(pattern=NAME_PATTERN)]
 Unit = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
@@ -119,7 +121,7 @@ def parse_command(data) -> BaseModel:
 class Bridge:
     def __init__(self, clock: Callable[[], float] = time.monotonic):
         self._clock = clock
-        self._pending: list[dict] = []
+        self._pending: list[tuple[float, dict]] = []  # (enqueue time, command)
         self._next_id = 1
         self._event = asyncio.Event()
         self._last_poll: Optional[float] = None
@@ -128,7 +130,7 @@ class Bridge:
         self._version = 0
         self._subs: list[asyncio.Queue] = []
         self._codes: dict[str, float] = {}
-        self._sessions: "OrderedDict[str, None]" = OrderedDict()
+        self._sessions: "OrderedDict[str, float]" = OrderedDict()  # token -> last use
 
     # --- command queue ---
     def enqueue(self, cmd: BaseModel) -> int:
@@ -136,7 +138,7 @@ class Bridge:
             raise QueueFull("too many pending commands")
         cid = self._next_id
         self._next_id += 1
-        self._pending.append({"id": cid, **cmd.model_dump()})
+        self._pending.append((self._clock(), {"id": cid, **cmd.model_dump()}))
         self._event.set()
         return cid
 
@@ -147,7 +149,9 @@ class Bridge:
                 await asyncio.wait_for(self._event.wait(), timeout=wait_s)
             except asyncio.TimeoutError:
                 return []
-        out, self._pending = self._pending, []
+        now = self._clock()
+        out = [c for t, c in self._pending if now - t <= COMMAND_MAX_AGE_S]  # drop stale commands
+        self._pending = []
         self._event.clear()
         return out
 
@@ -225,14 +229,21 @@ class Bridge:
             return None
         del self._codes[match]
         token = secrets.token_urlsafe(32)
-        self._sessions[token] = None
+        self._sessions[token] = self._clock()
         while len(self._sessions) > MAX_WEB_SESSIONS:
             self._sessions.popitem(last=False)
         return token
 
     def check_web_token(self, token: str) -> bool:
-        found = False
-        for t in self._sessions:
-            if hmac.compare_digest(t.encode(), str(token).encode()):
-                found = True
-        return found
+        now = self._clock()
+        found = None
+        for t, last in list(self._sessions.items()):
+            if now - last > SESSION_IDLE_TTL_S:
+                del self._sessions[t]
+            elif hmac.compare_digest(t.encode(), str(token).encode()):
+                found = t
+        if found is None:
+            return False
+        self._sessions[found] = now
+        self._sessions.move_to_end(found)  # LRU: an active tab is never the one evicted
+        return True

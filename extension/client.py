@@ -10,7 +10,7 @@ import socket
 import threading
 from pathlib import Path
 
-TERMINAL = ("manifest", "part", "error")
+TERMINAL = ("manifest", "part", "lighting", "error")
 READ_TIMEOUT = 360  # seconds without any bytes from the sidecar
 
 
