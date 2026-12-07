@@ -1,0 +1,9 @@
+workspace
+.env
+.venv
+__pycache__/
+*.pyc
+MEMORY.md
+CLAUDE.md
+.orchestra/
+.claude/

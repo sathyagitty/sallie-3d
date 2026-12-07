@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+id = "sallie_3d"
+version = "0.1.0"
+name = "Sallie 3D"
+tagline = "Turn a screenshot into a modular Blender asset"
+maintainer = "Sallie 3D"
+type = "add-on"
+blender_version_min = "5.3.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Talk to the local sidecar"
+files = "Read the sidecar session file"
+clipboard = "Paste screenshot"
