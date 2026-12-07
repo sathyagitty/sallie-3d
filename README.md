@@ -1,6 +1,44 @@
 # Sallie 3D
 
-Blender extension plus a local FastAPI sidecar. Paste a screenshot of an object and Sallie 3D builds it as a modular `bpy` asset made of separate parts. You can then regenerate a single part.
+**Turn a picture into an editable 3D model in Blender, one part at a time.**
+
+Paste a screenshot or photo of an object. Sallie 3D builds it in your Blender scene as a modular asset: a mug becomes a body plus a handle, a figurine becomes a head, a hat, arms and the things it holds. The model "3D-prints" into the viewport layer by layer while Blender stays responsive. Don't like the handle? Select it, show Sallie a new reference, and only that part is rebuilt.
+
+## Goal
+
+AI image-to-3D tools today mostly hand you one frozen mesh. It looks right from one angle, but you can't change a single piece without starting over, and it rarely fits into a real Blender workflow.
+
+Sallie 3D takes a different route:
+
+- **Real Blender geometry, built from code.** The AI writes small `bpy` build functions, one per part. The result is a clean, normal Blender scene that you can edit, rig, texture and render with Cycles or EEVEE.
+- **Parts you can swap.** Every part keeps its parent and attachment points, so you can regenerate the handle, the hat or the cone without touching the rest.
+- **It checks its own work.** Before building, Sallie measures the reference (proportions, poses, colours) and writes a build brief. After building, it renders the model from the reference's angle, compares the two and fixes the biggest differences.
+- **Local and safe.** A small sidecar runs on your machine only. AI-written code passes an AST allowlist sandbox before Blender runs it, and the web app only sends structured commands, never code.
+
+## How it works
+
+1. **Reference in:** paste a screenshot, add image files, and type an optional prompt.
+2. **Brief:** the AI measures the picture and writes a build brief that you can read and edit.
+3. **Build:** the AI returns a JSON manifest of parts, each with its own `bpy` function and anchor points. The sidecar checks every function in the sandbox.
+4. **Print:** Blender builds the parts and plays a layer-by-layer "3D print" reveal.
+5. **Self-check:** Blender renders the model, the AI compares it with your reference, and up to 2 rounds of fixes are applied in place.
+6. **Iterate:** swap any part, light the scene to match a photo, or drive everything from the local web app with a live 3D view.
+
+## End vision
+
+Sallie 3D aims to be the fastest way from "I saw this object" to "I have it as a usable 3D asset": accurate enough to start from, structured enough to edit, and simple enough for people who aren't 3D artists.
+
+- **Easy texturing and materials:** presets such as ceramic, wood, felt, metal, plastic, glass and fabric, with a few plain sliders, plus "texture from photo", applied per part.
+- **Lighting from a photo:** click where the light hits in a reference image and get a matching light rig. A first version exists today.
+- **A friendly web front end:** the local web app becomes the main way to work for non-Blender users, while Blender stays the source of truth.
+- **More AI providers:** the provider interface is model-agnostic. xAI Grok is next to Claude.
+- **Ready for games and the web:** clean GLB export that keeps the part structure, for game engines and three.js.
+
+## Status
+
+Working today: Generate 3D from images and/or a prompt, the brief and self-check loop, Swap Selected Part, Generate Lighting, and the local web app with a live 3D view.
+
+Next: texturing presets and texture-from-photo, a Grok provider, and a demo video.
 
 ## Requirements
 
@@ -102,7 +140,6 @@ A local browser UI for the same features, with a live orbitable 3D view of the s
 
 - Area lights are not in the GLB view yet. Sun lights and the world are, so lighting results can look different from Blender.
 - Changes made from the browser are not in Blender's undo history.
-- With an empty tray, Generate 3D from the browser still stages the clipboard image first.
 - Not every browser state is tested yet. Materials and textures are not in the web app yet.
 
 ## Security notes
@@ -116,5 +153,4 @@ A local browser UI for the same features, with a live orbitable 3D view of the s
 
 - Cost is not tracked or capped. The CLI reports it per job, but nothing stores or limits it.
 - Swapped parts are not stored in the database.
-- A swapped object gets a `.001` name suffix.
 - Only the Claude CLI provider exists. The macOS clipboard path is untested.
