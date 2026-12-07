@@ -16,6 +16,7 @@ button:disabled { opacity: .45; cursor: default; }
 button.primary { background: #2f6fd6; border-color: #3f82ee; }
 button.active { outline: 2px solid #f0b429; }
 textarea { width: 100%; resize: vertical; font: inherit; color: inherit; background: #1b1d22; border: 1px solid #4a505e; border-radius: 4px; padding: 6px; }
+.check { display: block; margin: 6px 0; }
 .conn { padding: 3px 8px; border-radius: 4px; font-size: 12px; display: inline-block; }
 .conn.on { background: #1f5b34; }
 .conn.off { background: #6b2a2a; }

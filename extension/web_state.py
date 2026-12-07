@@ -100,12 +100,21 @@ def _selection():
     return {"asset": part["asset_id"], "part_id": part["part_id"]}
 
 
+def _check():
+    if not operators._check["active"]:
+        return None
+    return {"round": int(operators._check.get("round", 0)), "max": operators.MAX_CHECK_ROUNDS}
+
+
 def build_state(glb_version, glb_error=None):
     """Snapshot of the Sallie scene; the sidecar adds the top-level "version"."""
     wm = bpy.context.window_manager
     return {
         "status": wm.sallie_status,
-        "busy": operators._active["job"] is not None,
+        "busy": operators.is_working(),
+        "brief": operators.get_brief(),
+        "self_check": bool(wm.sallie_self_check),
+        "check": _check(),
         "tray": _tray(),
         "prompt": wm.sallie_prompt,
         "light_point": _light_point(wm),

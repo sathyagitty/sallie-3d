@@ -57,6 +57,15 @@ Open the 3D viewport sidebar (N) and go to the **Sallie 3D** tab.
 
 Progress and errors show in the panel's status line.
 
+## Accuracy: brief and self-check
+
+With reference images staged, **Generate 3D** works in two extra steps.
+
+- **Brief**: Claude first reads the images and writes a build brief (proportions as fractions of height, part sizes and positions, poses, colours). It is stored in the Blender Text `Sallie Brief`. The panel and the Generate dialog show its first lines. To read or change it first, click **Describe**, then **Edit Brief** (opens the Text in an editor window; the web app has a Brief textarea). **Clear Brief** removes it. Generate 3D uses the existing brief and skips the analysis. Your Prompt is kept separately and wins if it conflicts with the brief. Adding, removing or clearing staged images clears the brief. Text-only generation has no brief and no self-check.
+- **Self-check** (checkbox "Self-check (2 rounds)", on by default): after the build, Blender renders the asset from the reference's angle and Claude compares it with the reference. It can rewrite parts to fix the biggest differences, for up to 2 rounds. Fixes are applied in place, without the reveal animation. The status line shows "Checking... round n/2". **Cancel** (panel and web app) stops it, and the asset is always kept. The tray clears when the check ends.
+
+Cost: one Generate can make up to 4 Claude calls (describe, generate, 2 checks). The status line shows the summed cost. Check renders use the Standard view transform with neutral light if the scene has none, so they can look different from your viewport.
+
 ## Generate Lighting
 
 Matches the lighting of a reference image. Claude returns JSON only (light type, colors, softness, key/fill ratio). No code from the model is executed. The light direction comes from your click.

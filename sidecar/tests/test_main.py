@@ -23,7 +23,7 @@ class Fake:
     def __init__(self, result=None, exc=None):
         self.result, self.exc = result, exc
 
-    async def generate(self, image_paths, instruction, system_prompt):
+    async def generate(self, image_paths, instruction, system_prompt, brief=None):
         if self.exc:
             raise self.exc
         return self.result, 0.01
@@ -76,7 +76,7 @@ def test_auth_required(tmp_path):
 
 def test_happy_path(tmp_path):
     c = client(tmp_path, Fake(manifest()))
-    r = c.post("/api/generate", json={"images": [B64]}, headers=AUTH)
+    r = c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH)
     ev = events(r)
     assert [e[0] for e in ev] == ["status", "manifest"]
     assert ev[0][1]["state"] == "thinking"
@@ -86,13 +86,13 @@ def test_happy_path(tmp_path):
 
 def test_sandbox_rejection(tmp_path):
     c = client(tmp_path, Fake(manifest("def f():\n    import os\n")))
-    ev = events(c.post("/api/generate", json={"images": [B64]}, headers=AUTH))
+    ev = events(c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH))
     assert [e[0] for e in ev] == ["status", "error"]
 
 
 def test_provider_error(tmp_path):
     c = client(tmp_path, Fake(exc=ProviderError("boom")))
-    ev = events(c.post("/api/generate", json={"images": [B64]}, headers=AUTH))
+    ev = events(c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH))
     assert ev[-1] == ("error", {"job_id": ev[0][1]["job_id"], "message": "boom"})
 
 
@@ -104,15 +104,15 @@ def test_bad_png(tmp_path):
 def test_rate_limit(tmp_path):
     c = client(tmp_path, Fake(manifest()), rate_limit=2)
     for _ in range(2):
-        assert c.post("/api/generate", json={"images": [B64]}, headers=AUTH).status_code == 200
-    assert c.post("/api/generate", json={"images": [B64]}, headers=AUTH).status_code == 429
+        assert c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH).status_code == 200
+    assert c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH).status_code == 429
 
 
 class Slow:
     """Blocks on the first call (until cancelled), answers instantly afterwards."""
     calls = 0
 
-    async def generate(self, image_paths, instruction, system_prompt):
+    async def generate(self, image_paths, instruction, system_prompt, brief=None):
         import asyncio
         self.calls += 1
         if self.calls == 1:
@@ -126,7 +126,7 @@ def test_disconnect_clears_busy(tmp_path):
     app = main.create_app(Slow(), "tok", workspace=tmp_path, allowed_hosts=HOSTS)
 
     async def run():
-        sent = [{"type": "http.request", "body": json.dumps({"images": [B64]}).encode(), "more_body": False}]
+        sent = [{"type": "http.request", "body": json.dumps({"images": [B64], "describe": False}).encode(), "more_body": False}]
 
         async def receive():
             if sent:
@@ -144,7 +144,7 @@ def test_disconnect_clears_busy(tmp_path):
         await asyncio.wait_for(app(scope, receive, send), 5)
 
     asyncio.run(run())
-    r = TestClient(app).post("/api/generate", json={"images": [B64]}, headers=AUTH)
+    r = TestClient(app).post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH)
     assert r.status_code == 200
     conn = database.connect(tmp_path)
     assert sorted(r[0] for r in conn.execute("SELECT status FROM jobs")) == ["cancelled", "done"]
@@ -161,9 +161,9 @@ def test_file_failure_does_not_stick_busy(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, "write_bytes", boom)
     with pytest.raises(OSError):
-        c.post("/api/generate", json={"images": [B64]}, headers=AUTH)
+        c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH)
     monkeypatch.setattr(Path, "write_bytes", real)
-    assert c.post("/api/generate", json={"images": [B64]}, headers=AUTH).status_code == 200
+    assert c.post("/api/generate", json={"images": [B64], "describe": False}, headers=AUTH).status_code == 200
 
 
 def test_content_length_rejected_before_body(tmp_path):
@@ -279,7 +279,7 @@ def test_generate_image_count_and_validation(tmp_path):
     c = client(tmp_path, Fake(manifest()))
 
     def post(images):
-        return c.post("/api/generate", json={"images": images}, headers=AUTH)
+        return c.post("/api/generate", json={"images": images, "describe": False}, headers=AUTH)
 
     assert post([]).status_code == 422
     assert post([B64] * 5).status_code == 422
@@ -292,13 +292,13 @@ def test_generate_image_count_and_validation(tmp_path):
 
 def test_generate_four_images_saved_and_passed(tmp_path):
     class Rec(Fake):
-        async def generate(self, image_paths, instruction, system_prompt):
+        async def generate(self, image_paths, instruction, system_prompt, brief=None):
             self.paths = image_paths
             return self.result, 0.01
 
     rec = Rec(manifest())
     c = client(tmp_path, rec)
-    r = c.post("/api/generate", json={"images": [B64] * 4}, headers=AUTH)
+    r = c.post("/api/generate", json={"images": [B64] * 4, "describe": False}, headers=AUTH)
     assert [e[0] for e in events(r)] == ["status", "manifest"]
     assert len(rec.paths) == 4
     assert len(list((tmp_path / "screenshots").glob("*.png"))) == 4
@@ -312,7 +312,7 @@ def test_swap_too_many_images_422(tmp_path):
 
 def test_generate_text_only_passes_instruction(tmp_path):
     class Rec(Fake):
-        async def generate(self, image_paths, instruction, system_prompt):
+        async def generate(self, image_paths, instruction, system_prompt, brief=None):
             self.seen = (image_paths, instruction, system_prompt)
             return self.result, 0.01
 
@@ -326,13 +326,13 @@ def test_generate_text_only_passes_instruction(tmp_path):
 
 def test_generate_images_plus_instruction(tmp_path):
     class Rec(Fake):
-        async def generate(self, image_paths, instruction, system_prompt):
+        async def generate(self, image_paths, instruction, system_prompt, brief=None):
             self.seen = (image_paths, instruction)
             return self.result, 0.01
 
     rec = Rec(manifest())
     c = client(tmp_path, rec)
-    r = c.post("/api/generate", json={"images": [B64], "instruction": "taller"}, headers=AUTH)
+    r = c.post("/api/generate", json={"images": [B64], "instruction": "taller", "describe": False}, headers=AUTH)
     assert [e[0] for e in events(r)] == ["status", "manifest"]
     assert len(rec.seen[0]) == 1 and rec.seen[1] == "taller"
 

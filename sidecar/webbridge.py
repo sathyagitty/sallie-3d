@@ -96,10 +96,29 @@ class GenerateLighting(_Cmd):
         return v
 
 
+class Describe(_Cmd):
+    type: Literal["describe"]
+
+
+class SetBrief(_Cmd):
+    type: Literal["set_brief"]
+    text: str = Field(max_length=8000)
+
+
+class SetSelfCheck(_Cmd):
+    type: Literal["set_self_check"]
+    on: bool
+
+
+class Cancel(_Cmd):
+    type: Literal["cancel"]
+
+
 Command = Annotated[
     Union[
         StageImage, RemoveImage, ClearImages, SetPrompt, Generate,
         SelectPart, SwapPart, SetLightPoint, GenerateLighting,
+        Describe, SetBrief, SetSelfCheck, Cancel,
     ],
     Field(discriminator="type"),
 ]

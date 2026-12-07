@@ -21,6 +21,11 @@ H = "a" * 32
     {"type": "generate_lighting", "asset": "a", "view": None},
     {"type": "generate_lighting", "asset": "a", "view": [0, 0, 0, 1]},
     {"type": "generate_lighting", "asset": "a"},
+    {"type": "describe"},
+    {"type": "set_brief", "text": "x" * 8000},
+    {"type": "set_brief", "text": ""},
+    {"type": "set_self_check", "on": False},
+    {"type": "cancel"},
 ])
 def test_valid_commands(cmd):
     assert parse_command(cmd).type == cmd["type"]
@@ -50,6 +55,14 @@ def test_valid_commands(cmd):
     {"type": "generate_lighting", "asset": "a", "view": [0, 0, 0, float("inf")]},
     {"type": "generate_lighting", "asset": "a", "view": [0, 0, 0, float("nan")]},
     {"type": "generate_lighting", "asset": "a", "view": ["a", 0, 0, 1]},
+    {"type": "describe", "x": 1},
+    {"type": "set_brief", "text": "x" * 8001},
+    {"type": "set_brief", "text": 5},
+    {"type": "set_brief"},
+    {"type": "set_self_check", "on": 1},
+    {"type": "set_self_check", "on": "true"},
+    {"type": "set_self_check"},
+    {"type": "cancel", "job": 1},
 ])
 def test_invalid_commands(cmd):
     with pytest.raises(CommandError):

@@ -39,9 +39,10 @@ def parse_sse(lines):
 class Job:
     """POSTs a body to path on a daemon thread; (event, data) tuples land in self.events."""
 
-    def __init__(self, port, token, body, path="/api/generate", *, content_type):
+    def __init__(self, port, token, body, path="/api/generate", *, content_type, terminal=TERMINAL):
         self.port, self.token, self.body = port, token, body
         self.path, self.content_type = path, content_type
+        self.terminal = tuple(terminal)  # events after which the stream is finished
         self.events = queue.Queue()
         self.cancelled = threading.Event()
         self._conn = None
@@ -81,7 +82,7 @@ class Job:
                 return
             for event, data in parse_sse(resp):
                 self.events.put((event, data))
-                if event in TERMINAL:
+                if event in self.terminal:
                     return
             self.events.put(("error", {"message": "sidecar closed the stream without a result"}))
         except Exception as e:
@@ -92,12 +93,13 @@ class Job:
                 self._conn.close()
 
 
-def start_job(repo_path, body, handler, interval=0.1, path="/api/generate", *, content_type):
+def start_job(repo_path, body, handler, interval=0.1, path="/api/generate", *, content_type, terminal=TERMINAL):
     """Blender only. Start a Job and drain it on the main thread via bpy.app.timers.
 
     Pass path="/api/swap-part", content_type="application/json" with a JSON body to swap a part.
     handler(event, data) is called for status/manifest/part/error. The timer stops after a terminal event
     or after job.cancel(). Session problems are reported as handler("error", ...) on the next tick.
+    terminal: events that end the job (default TERMINAL; describe adds "brief", refine adds "patch").
     Returns the Job (call .cancel() to abort).
     """
     import bpy
@@ -108,7 +110,7 @@ def start_job(repo_path, body, handler, interval=0.1, path="/api/generate", *, c
         job = Job(0, "", b"", content_type="application/json")
         job.events.put(("error", {"message": f"cannot read workspace/session.json (is the sidecar running?): {e}"}))
     else:
-        job = Job(port, token, body, path, content_type=content_type).start()
+        job = Job(port, token, body, path, content_type=content_type, terminal=terminal).start()
 
     def tick():
         if job.cancelled.is_set():
@@ -126,7 +128,7 @@ def start_job(repo_path, body, handler, interval=0.1, path="/api/generate", *, c
                 except Exception:
                     pass
                 return None
-            if event in TERMINAL:
+            if event in job.terminal or job.cancelled.is_set():
                 return None
 
     job.tick = tick  # lets callers check bpy.app.timers.is_registered(job.tick)

@@ -169,9 +169,15 @@ def finish():
         _state.clear()
 
 
-def start_reveal(collection, duration=3.0):
-    """Animate the reveal with a timer (never blocks the UI)."""
+def start_reveal(collection, duration=3.0, on_done=None):
+    """Animate the reveal with a timer (never blocks the UI).
+
+    on_done() runs after the animation completes naturally (or at once if there is nothing to
+    reveal); never when finish()/shutdown() cuts it short.
+    """
     if not begin(collection):
+        if on_done is not None:
+            on_done()
         return False
     clock = {"t": 0.0}
     interval = 1 / 30
@@ -188,6 +194,8 @@ def start_reveal(collection, duration=3.0):
         if p >= 1.0:
             _timers.pop("reveal", None)
             finish()
+            if on_done is not None:
+                on_done()
             return None
         return interval
 

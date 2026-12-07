@@ -101,7 +101,9 @@ def _remove_image(cmd):
     index = _check_index(cmd.get("index"))
     if index >= len(operators.staged()):
         raise ValueError("No such staged image")
-    operators.remove_staged(index)
+    error = operators.remove_staged(index)
+    if error:
+        raise ValueError(error)
 
 
 def _clear_images(cmd):
@@ -120,6 +122,39 @@ def _generate(cmd):
     if not operators.staged() and not wm.sallie_prompt.strip():
         return "Add an image or type a prompt"
     return operators.start_generate(tuple(bpy.context.scene.cursor.location), use_clipboard=False)
+
+
+def _describe(cmd):
+    return operators.start_describe()
+
+
+def _set_brief(cmd):
+    text = cmd.get("text")
+    if not isinstance(text, str) or len(text) > operators.MAX_BRIEF_CHARS:
+        raise ValueError("bad text")
+    if text.strip():
+        block = bpy.data.texts.get(operators.BRIEF_TEXT)
+        raw = block.get("view") if block is not None else None  # keep the analysed view (JSON string)
+        try:
+            view = json.loads(raw) if raw else None
+        except ValueError:
+            view = None
+        operators.set_brief(text, view)
+    else:
+        operators.clear_brief()
+
+
+def _set_self_check(cmd):
+    on = cmd.get("on")
+    if not isinstance(on, bool):
+        raise ValueError("bad on")
+    bpy.context.window_manager.sallie_self_check = on
+
+
+def _cancel(cmd):
+    if not operators.is_working():
+        return "Nothing to cancel"
+    operators.cancel_job()
 
 
 def _select_part(cmd):
@@ -158,6 +193,7 @@ DISPATCH = {
     "stage_image": _stage_image, "remove_image": _remove_image, "clear_images": _clear_images,
     "set_prompt": _set_prompt, "generate": _generate, "select_part": _select_part,
     "swap_part": _swap_part, "set_light_point": _set_light_point, "generate_lighting": _generate_lighting,
+    "describe": _describe, "set_brief": _set_brief, "set_self_check": _set_self_check, "cancel": _cancel,
 }
 
 
@@ -312,7 +348,8 @@ class Bridge:
     def _current_signature(self):
         wm = bpy.context.window_manager
         active = bpy.context.view_layer.objects.active
-        return (wm.sallie_status, operators._active["job"] is not None, wm.sallie_prompt,
+        return (wm.sallie_status, operators.is_working(), wm.sallie_prompt,
+                operators.get_brief(), wm.sallie_self_check, operators._check.get("round") if operators._check["active"] else None,
                 tuple(e["path"] for e in operators.staged()), wm.sallie_light_picked,
                 wm.sallie_light_u, wm.sallie_light_v, active.name if active else None)
 

@@ -20,6 +20,10 @@ class SALLIE_PT_main(bpy.types.Panel):
             self._draw_tray()
         if hasattr(bpy.types.WindowManager, "sallie_prompt"):
             self.layout.prop(context.window_manager, "sallie_prompt", text="Prompt")
+        if hasattr(bpy.types, "SALLIE_OT_describe"):
+            from . import operators
+
+            operators.draw_brief_section(self.layout, context.window_manager)
         for cls_name, idname, label in _BUTTONS:
             if hasattr(bpy.types, cls_name):
                 self.layout.operator(idname, text=label)
@@ -37,6 +41,11 @@ class SALLIE_PT_main(bpy.types.Panel):
             box.label(text=web_bridge.status_text())
             box.operator("sallie.open_web_app", text="Open Web App")
             box.operator("sallie.stop_web_app", text="Disconnect Web App")
+        if hasattr(bpy.types, "SALLIE_OT_cancel_job"):
+            from . import operators
+
+            if operators.is_working():
+                self.layout.operator("sallie.cancel_job", text="Cancel")
         status = getattr(context.window_manager, "sallie_status", "")
         if status:
             self.layout.label(text=status)

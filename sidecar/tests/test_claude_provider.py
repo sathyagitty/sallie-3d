@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import stat
@@ -207,3 +208,89 @@ def test_generate_text_only_has_no_image_block(fake, monkeypatch, tmp_path):
     run(ClaudeCliProvider(binary="claude"), [], "a chair")
     msg = json.loads((tmp_path / "stdin.json").read_text())["message"]["content"]
     assert [b["type"] for b in msg] == ["text"]
+
+
+BRIEF = {"subject": "mug", "view": {"azimuth_deg": 0, "elevation_deg": 10, "projection": "perspective", "fov_deg": 35},
+         "height_m": 0.1, "width_frac": 1.0, "depth_frac": 0.8,
+         "parts": [{"name": "body", "parent": None, "shape": "cylinder", "size": [0.8, 0.8, 1.0],
+                    "center": [0, 0, 0.5], "pose": "", "color": "#FFFFFF", "finish": "glossy"}],
+         "notes": []}
+
+
+def _content(tmp_path):
+    return json.loads((tmp_path / "stdin.json").read_text())["message"]["content"]
+
+
+def test_describe_sends_images_and_parses_brief(fake, monkeypatch, tmp_path):
+    img, _ = fake
+    img2 = tmp_path / "b.png"
+    img2.write_bytes(b"\x89PNG other")
+    monkeypatch.setenv("FAKE_MODE", "good")
+    monkeypatch.setenv("FAKE_JSON", json.dumps(BRIEF))
+    brief, cost = asyncio.run(ClaudeCliProvider(binary="claude").describe(
+        [str(img), str(img2)], "make it tall", "SYS"))
+    assert brief["subject"] == "mug" and cost == 0.0123
+    content = _content(tmp_path)
+    assert [b["type"] for b in content] == ["image", "image", "text"]
+    assert content[-1]["text"].endswith("User instructions: make it tall")
+    argv = json.loads(fake[1].read_text())
+    assert argv[argv.index("--tools") + 1] == "" and "--no-session-persistence" in argv
+
+
+def test_describe_rejects_invalid_brief(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "good")
+    monkeypatch.setenv("FAKE_JSON", json.dumps({**BRIEF, "height_m": 999}))
+    with pytest.raises(ProviderError, match="invalid brief"):
+        asyncio.run(ClaudeCliProvider(binary="claude").describe([str(fake[0])], None, "SYS"))
+
+
+def test_generate_with_brief_puts_it_in_last_text_block(fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_MODE", "good")
+    asyncio.run(ClaudeCliProvider(binary="claude").generate([str(fake[0])], "blue", "SYS", brief="Subject: mug"))
+    content = _content(tmp_path)
+    assert [b["type"] for b in content] == ["image", "text"]
+    text = content[-1]["text"]
+    assert text.index("User instructions: blue") < text.index("Build brief (") 
+    assert text.endswith("Subject: mug")
+
+
+CRIT_ROOT = "def build_body(collection):\n    import bpy\n"
+CRIT_PARTS = [{"part_id": "body", "parent": None, "attach_to": [], "anchor_names": [], "bpy_code": CRIT_ROOT}]
+
+
+def critique(provider, ref, round_no=1):
+    return asyncio.run(provider.critique([str(ref)], b"\x89PNGrender", "Subject: mug", CRIT_PARTS, round_no, "SYS"))
+
+
+def test_critique_orders_refs_then_render(fake, monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_MODE", "good")
+    monkeypatch.setenv("FAKE_JSON", json.dumps({"match": True, "issues": []}))
+    patch, cost = critique(ClaudeCliProvider(binary="claude"), fake[0], 2)
+    assert patch["match"] is True and patch["parts"] == [] and cost == 0.0123
+    content = _content(tmp_path)
+    assert [b["type"] for b in content] == ["image", "text", "image", "text"]
+    assert "Subject: mug" in content[1]["text"]
+    assert content[2]["source"]["data"] == base64.b64encode(b"\x89PNGrender").decode()
+    assert "round 2 of 2" in content[3]["text"] and '"part_id":"body"' in content[3]["text"]
+
+
+def test_critique_rejects_invalid_patch(fake, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "good")
+    monkeypatch.setenv("FAKE_JSON", json.dumps({"match": False, "issues": ["x"], "parts": [
+        {"part_id": "ghost", "parent": None, "anchor_points": {}, "attach_to": [],
+         "material": "m", "bpy_code": CRIT_ROOT}]}))
+    with pytest.raises(ProviderError, match="invalid patch"):
+        critique(ClaudeCliProvider(binary="claude"), fake[0])
+
+
+def test_base_defaults_raise():
+    from sidecar.providers.base import BaseProvider
+
+    class P(BaseProvider):
+        async def generate(self, *a, **k): pass
+        async def swap_part(self, *a): pass
+
+    with pytest.raises(ProviderError):
+        asyncio.run(P().describe([], None, "S"))
+    with pytest.raises(ProviderError):
+        asyncio.run(P().critique([], b"", "", [], 1, "S"))

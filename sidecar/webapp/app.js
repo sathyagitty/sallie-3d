@@ -143,6 +143,8 @@ function renderButtons() {
   const hasPrompt = idle && $("prompt").value.trim() !== "";
   $("generate").disabled = !(hasTray || hasPrompt);
   $("swap").disabled = !(idle && state.selection && (hasTray || hasPrompt));
+  $("describe").disabled = !(idle && state.tray.length > 0);
+  $("cancel").hidden = !(connected && state && state.busy);
   $("add-image").disabled = !idle;
   $("clear-images").disabled = !(idle && state.tray.length > 0);
   $("pick-light").disabled = !(idle && state.tray.length > 0);
@@ -161,6 +163,10 @@ function renderState() {
   if (document.activeElement !== $("prompt") && $("prompt").value !== state.prompt) {
     $("prompt").value = state.prompt;
   }
+  if (document.activeElement !== $("brief") && $("brief").value !== state.brief) {
+    $("brief").value = state.brief || "";
+  }
+  $("self-check").checked = !!state.self_check;
   renderTray();
   renderParts();
   renderPick();
@@ -398,8 +404,28 @@ $("prompt").addEventListener("input", () => {
 });
 $("prompt").addEventListener("blur", flushPrompt);
 
+let briefTimer = null;
+function flushBrief() {
+  clearTimeout(briefTimer);
+  const text = $("brief").value;
+  if (state && text === (state.brief || "")) return Promise.resolve(true);
+  return send({ type: "set_brief", text });
+}
+$("brief").addEventListener("input", () => {
+  clearTimeout(briefTimer);
+  briefTimer = setTimeout(flushBrief, 800);
+});
+$("brief").addEventListener("blur", flushBrief);
+$("self-check").addEventListener("change", (e) => send({ type: "set_self_check", on: e.target.checked }));
+$("describe").addEventListener("click", async () => {
+  await flushPrompt();
+  send({ type: "describe" });
+});
+$("cancel").addEventListener("click", () => send({ type: "cancel" }));
+
 $("generate").addEventListener("click", async () => {
   await flushPrompt();
+  await flushBrief();
   send({ type: "generate" });
 });
 $("swap").addEventListener("click", async () => {

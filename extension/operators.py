@@ -3,7 +3,9 @@ from pathlib import Path
 
 import base64
 import json
+import re
 import shutil
+import textwrap
 import uuid
 
 import bpy
@@ -12,13 +14,39 @@ from bpy.props import BoolProperty, CollectionProperty, FloatProperty, IntProper
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Vector
 
-from . import builder, client, clipboard, lighting, part_manager, print_animator
+from . import builder, client, clipboard, lighting, part_manager, print_animator, self_check
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _active = {"job": None, "bed": None}
 _pick_window = {"window": None}  # window opened by Pick Light; closed when the pick ends
 MAX_STAGED = 4
 _tray = []  # staged screenshots: {"name": bpy image name, "path": png file}
+BRIEF_TEXT = "Sallie Brief"
+MAX_BRIEF_CHARS = 8000
+BRIEF_PREVIEW_LINES = 8
+_run = {"cost": 0.0}  # summed cost_usd of the running generate job (brief + manifest + refine events)
+MAX_CHECK_ROUNDS = 2
+DEFAULT_VIEW = {"azimuth_deg": 0, "elevation_deg": 0, "projection": "perspective", "fov_deg": 35}
+_check = {"active": False}  # self-check loop: job_id, asset, round, view, aspect, built_msg, timer
+
+
+def get_brief():
+    text = bpy.data.texts.get(BRIEF_TEXT)
+    return text.as_string().strip() if text is not None else ""
+
+
+def set_brief(text, view=None):
+    """Store the build brief in the 'Sallie Brief' Text (trimmed) with the view JSON as a custom prop."""
+    block = bpy.data.texts.get(BRIEF_TEXT) or bpy.data.texts.new(BRIEF_TEXT)
+    block.clear()
+    block.write(text.strip()[:MAX_BRIEF_CHARS])
+    block["view"] = json.dumps(view) if view is not None else ""
+
+
+def clear_brief():
+    block = bpy.data.texts.get(BRIEF_TEXT)
+    if block is not None:
+        bpy.data.texts.remove(block)
 
 
 def _repo_path():
@@ -72,16 +100,30 @@ def _busy_error():
         job = None
     if job is not None:
         return "A Sallie job is already running"
-    return None
+    return _check_error()
+
+
+def _check_error():
+    """Error text while a self-check is running (it reads the tray and brief), else None."""
+    return "A Sallie self-check is running" if _check["active"] else None
 
 
 def remove_staged(index):
+    """Remove staged image `index`. Returns an error string or None."""
+    error = _check_error()
+    if error:
+        return error
     if 0 <= index < len(_tray):
         _remove_staged(_tray[index])
+        clear_brief()  # the brief describes the old tray
+    return None
 
 
 def stage_file(png_path):
     """Copy a PNG into the tray (workspace/refs). Returns an error string or None."""
+    error = _check_error()
+    if error:
+        return error
     if len(_tray) >= MAX_STAGED:
         return f"tray is full (max {MAX_STAGED} screenshots)"
     refs = Path(_repo_path()) / "workspace" / "refs"
@@ -110,6 +152,9 @@ def set_light_point(index, u, v):
 
 def _stage_clipboard():
     """Grab the clipboard image into workspace/refs and stage it. Raises ClipboardError/OSError."""
+    error = _check_error()
+    if error:
+        raise OSError(error)
     if len(_tray) >= MAX_STAGED:
         raise OSError(f"tray is full (max {MAX_STAGED} screenshots)")
     repo = Path(_repo_path())
@@ -133,13 +178,33 @@ def _stage_png(dest):
         dest.unlink(missing_ok=True)
         raise
     _tray.append({"name": img.name, "path": str(dest)})
+    clear_brief()  # the brief describes the old tray
 
 
 def _staged_b64():
     return [base64.b64encode(Path(e["path"]).read_bytes()).decode("ascii") for e in _tray]
 
 
-def _draw_prompt_dialog(layout, wm, empty_text):
+def draw_brief_section(layout, wm):
+    """Describe button, first lines of the brief with Edit/Clear, and the self-check toggle."""
+    layout.operator("sallie.describe", icon='VIEWZOOM')
+    brief = get_brief()
+    if brief:
+        box = layout.box()
+        lines = []
+        for raw in brief.splitlines():
+            lines.extend(textwrap.wrap(raw, 44) or [""])
+        for line in lines[:BRIEF_PREVIEW_LINES]:
+            box.label(text=line)
+        if len(lines) > BRIEF_PREVIEW_LINES:
+            box.label(text=f"... (+{len(lines) - BRIEF_PREVIEW_LINES} more lines)")
+        row = layout.row(align=True)
+        row.operator("sallie.edit_brief", icon='TEXT')
+        row.operator("sallie.clear_brief", icon='X')
+    layout.prop(wm, "sallie_self_check", text="Self-check (2 rounds)")
+
+
+def _draw_prompt_dialog(layout, wm, empty_text, show_brief=False):
     """Body of the Paste/Swap popup: staged thumbnails (or a note) and the shared prompt box."""
     shown = False
     for entry in _tray:
@@ -153,12 +218,19 @@ def _draw_prompt_dialog(layout, wm, empty_text):
     row.operator("sallie.add_screenshot", icon='IMAGE_DATA')
     row.operator("sallie.add_image_file", icon='FILEBROWSER')
     layout.prop(wm, "sallie_prompt", text="Prompt")
+    if show_brief:
+        draw_brief_section(layout, wm)
 
 
 def _hide_bed():
     bed, _active["bed"] = _active["bed"], None
     if bed is not None:
         print_animator.hide_print_bed(bed)
+
+
+def is_working():
+    """True while a Sallie job or self-check runs (the Cancel button is shown)."""
+    return _active["job"] is not None or _check["active"]
 
 
 def _drop_job():
@@ -183,6 +255,7 @@ def _reset_pick():
 @persistent
 def _on_load_pre(*_):
     _drop_job()
+    _stop_check()
     _reset_pick()
     wm = bpy.context.window_manager
     if wm is not None and hasattr(wm, "sallie_light_picked"):
@@ -223,7 +296,7 @@ def _remove_asset(asset):
     lighting.remove_rig(rig_name)
 
 
-def _build_manifest(manifest, location, job_id=""):
+def _build_manifest(manifest, location, job_id="", on_done=None):
     asset = bpy.data.collections.new(manifest["asset_id"])
     bpy.context.scene.collection.children.link(asset)
     asset["asset_id"] = manifest["asset_id"]
@@ -255,7 +328,7 @@ def _build_manifest(manifest, location, job_id=""):
         bpy.context.view_layer.update()
         if not results:
             raise RuntimeError("no part could be built: " + "; ".join(errors))
-        print_animator.start_reveal(asset)
+        print_animator.start_reveal(asset, on_done=(lambda: on_done(asset)) if on_done else None)
     except Exception:
         _remove_asset(asset)
         raise
@@ -266,21 +339,85 @@ def _handle(event, data, location):
     if event == "status":
         _set_status(f"Sidecar: {data.get('state', '')}")
         return
+    if event == "brief":
+        _run["cost"] += data.get("cost_usd") or 0.0
+        set_brief(data.get("brief", ""), data.get("view"))
+        _set_status("Sidecar: brief ready, building")
+        return
     _active["job"] = None
     _hide_bed()
     if event == "error":
         _set_status(f"Error: {data.get('message', 'unknown error')}")
     elif event == "manifest":
-        clear_tray()
+        _run["cost"] += data.get("cost_usd") or 0.0
+        wm = bpy.context.window_manager
+        checking = bool(data.get("refine")) and wm.sallie_self_check and bool(_tray)
+        gate = {"asset": None, "fired": False}
+        if checking:
+            _begin_check(data.get("job_id", ""))
+        else:
+            clear_tray()
+
+        def reveal_done(asset):
+            if gate["asset"] is None:  # nothing to reveal: fired inside the build, before the status is set
+                gate["fired"] = True
+            else:
+                _after_reveal(asset)
+
         try:
-            asset, built, errors = _build_manifest(data["manifest"], location, data.get("job_id", ""))
+            asset, built, errors = _build_manifest(data["manifest"], location, data.get("job_id", ""),
+                                                   on_done=reveal_done if checking else None)
         except Exception as e:
+            _stop_check()
+            clear_tray()
             _set_status(f"Error building asset: {type(e).__name__}: {e}")
             return
+        gate["asset"] = asset
         msg = f"Built {asset.name}: {len(built)} part(s)"
         if errors:
             msg += " | " + "; ".join(errors)
+        if checking:
+            _check["built_msg"] = msg
+            if gate["fired"]:
+                _after_reveal(asset)
+            else:
+                _set_status(msg + " | self-check starts after the reveal")
+            return
+        if _run["cost"]:
+            msg += f" | ${_run['cost']:.2f}"
         _set_status(msg)
+
+
+def _handle_describe(event, data):
+    if event == "status":
+        _set_status(f"Sidecar: {data.get('state', '')}")
+        return
+    _active["job"] = None
+    if event == "error":
+        _set_status(f"Error: {data.get('message', 'unknown error')}")
+    elif event == "brief":
+        set_brief(data.get("brief", ""), data.get("view"))
+        cost = data.get("cost_usd")
+        _set_status("Brief ready - review it, then Generate 3D" + (f" | ${cost:.2f}" if cost else ""))
+
+
+def start_describe():
+    """Analyse the staged images into a build brief. Returns an error string or None."""
+    error = _busy_error()
+    if error:
+        return error
+    if not _tray:
+        return "Stage a reference image first"
+    body = {"images": _staged_b64()}
+    prompt = bpy.context.window_manager.sallie_prompt.strip()
+    if prompt:
+        body["instruction"] = prompt
+    _set_status("Describing...")
+    _active["job"] = client.start_job(
+        _repo_path(), json.dumps(body).encode(), _handle_describe,
+        path="/api/describe", content_type="application/json",
+        terminal=client.TERMINAL + ("brief",))
+    return None
 
 
 def start_generate(location, use_clipboard=True):
@@ -297,11 +434,15 @@ def start_generate(location, use_clipboard=True):
             except (clipboard.ClipboardError, OSError):
                 if not prompt:  # text-only is fine when there is a prompt
                     raise
-        body = {"images": _staged_b64()}
+        body = {"images": _staged_b64(), "describe": True}
     except (clipboard.ClipboardError, OSError) as e:
         return f"Clipboard: {e} (or type a prompt)"
     if prompt:
         body["instruction"] = prompt
+    brief = get_brief()
+    if brief:
+        body["brief"] = brief
+    _run["cost"] = 0.0
     body = json.dumps(body).encode()
     location = Vector(location)
     _active["bed"] = print_animator.show_print_bed(location)
@@ -320,7 +461,8 @@ class SALLIE_OT_paste_screenshot(bpy.types.Operator):
         return context.window_manager.invoke_props_dialog(self, confirm_text="Generate")
 
     def draw(self, context):
-        _draw_prompt_dialog(self.layout, context.window_manager, "No screenshots: clipboard will be used")
+        _draw_prompt_dialog(self.layout, context.window_manager, "No screenshots: clipboard will be used",
+                              show_brief=True)
 
     def execute(self, context):
         error = start_generate(context.scene.cursor.location.copy())
@@ -383,7 +525,7 @@ def _rebuild_children(asset, part_id, new_coll):
     return rebuilt, failures
 
 
-def _swap_built(part_coll, ctx, new_part, job_id):
+def _swap_built(part_coll, ctx, new_part, job_id, reveal=True):
     """Build new_part next to part_coll; only on success replace it. Returns a status string."""
     asset = next(c for c in bpy.data.collections if part_coll.name in c.children)
     part_id, parent = part_coll["part_id"], part_coll.get("parent", "") or None
@@ -408,13 +550,202 @@ def _swap_built(part_coll, ctx, new_part, job_id):
     bpy.context.view_layer.update()
     rebuilt, failures = _rebuild_children(asset, part_id, new_coll)
     bpy.context.view_layer.update()
-    print_animator.start_reveal([new_coll, *rebuilt])
+    if reveal:
+        print_animator.start_reveal([new_coll, *rebuilt])
     msg = f"Swapped part {part_id}"
     if rebuilt:
         msg += f" | rebuilt {len(rebuilt)} child part(s)"
     if failures:
         msg += " | kept old child part(s), rebuild failed: " + "; ".join(failures)
     return msg
+
+
+def _anchor_names(part_coll):
+    return sorted({re.sub(r"\.\d+$", "", o.name) for o in part_coll.all_objects if o.type == 'EMPTY'})
+
+
+def _refine_parts(asset):
+    """Current parts of the asset in the /api/refine shape."""
+    return [{"part_id": c["part_id"], "parent": c.get("parent") or None,
+             "attach_to": json.loads(c.get("attach_to", "[]")), "anchor_names": _anchor_names(c),
+             "bpy_code": c["bpy_code"]} for c in asset.children if "part_id" in c]
+
+
+def apply_patch(asset, parts, job_id=""):
+    """Apply critique patch parts in place (no reveal). Returns (applied ids, failed 'id: reason' strings).
+
+    Descendants patched together with a patched ancestor get their stored code updated first and rebuild
+    with the ancestor; a failed build keeps the old part and restores its old stored code.
+    """
+    live = {c["part_id"]: c for c in asset.children if "part_id" in c}
+    patched = {p["part_id"]: p for p in parts if p["part_id"] in live}
+    applied, failed = [], [f"{p['part_id']}: no such part" for p in parts if p["part_id"] not in live]
+
+    def has_patched_ancestor(coll):
+        parent = coll.get("parent")
+        while parent:
+            if parent in patched:
+                return True
+            parent = live[parent].get("parent") if parent in live else None
+        return False
+
+    for pid in [i for i in patched if not has_patched_ancestor(live[i])]:
+        kids = [d for d in part_manager.descendants(asset, pid) if d["part_id"] in patched]
+        old_code = {d["part_id"]: d["bpy_code"] for d in kids}
+        for d in kids:
+            d["bpy_code"] = patched[d["part_id"]]["bpy_code"]
+            d["sallie_pending"] = True  # rebuilt children are new collections without this key
+        try:
+            _swap_built(live[pid], part_manager.part_context(live[pid]), patched[pid], job_id, reveal=False)
+        except Exception as e:
+            failed.append(f"{pid}: {e}")
+            ok = False
+        else:
+            applied.append(pid)
+            ok = True
+        for d in [c for c in asset.children if c.get("part_id") in old_code]:
+            if "sallie_pending" in d:  # not rebuilt: keep the old part with its old code
+                d["bpy_code"] = old_code[d["part_id"]]
+                del d["sallie_pending"]
+                failed.append(f"{d['part_id']}: " + ("kept old part" if ok else "parent patch failed"))
+            else:
+                applied.append(d["part_id"])
+    return applied, failed
+
+
+def _begin_check(job_id):
+    """Start tracking a self-check for the job being built; the first round runs after the reveal."""
+    _stop_check()
+    img = bpy.data.images.get(_tray[0]["name"])
+    w, h = (img.size[0], img.size[1]) if img is not None else (0, 0)
+    view = DEFAULT_VIEW
+    block = bpy.data.texts.get(BRIEF_TEXT)
+    if block is not None and block.get("view"):
+        try:
+            view = json.loads(block["view"])
+        except ValueError:
+            pass
+    _check.update(active=True, job_id=job_id, asset="", round=0, view=view,
+                  aspect=(w / h) if w and h else 1.0, built_msg="", timer=None)
+
+
+def _stop_check():
+    """Forget the loop without touching the status (load, unregister, cancel)."""
+    timer = _check.get("timer")
+    if timer is not None and bpy.app.timers.is_registered(timer):
+        bpy.app.timers.unregister(timer)
+    _check.clear()
+    _check["active"] = False
+
+
+def _end_check(outcome):
+    built = _check.get("built_msg", "")
+    _stop_check()
+    clear_tray()
+    parts = [built, outcome]
+    if _run["cost"]:
+        parts.append(f"${_run['cost']:.2f}")
+    _set_status(" | ".join(p for p in parts if p))
+
+
+def _after_reveal(asset):
+    if not _check["active"] or _check["round"]:
+        return
+    try:
+        _check["asset"] = asset.name
+        _run_round()
+    except Exception as e:
+        _end_check(f"Self-check stopped: {type(e).__name__}: {e}")
+
+
+def _run_round():
+    """Render the asset and send the next /api/refine round."""
+    n = _check["round"] + 1
+    asset = bpy.data.collections.get(_check["asset"])
+    if asset is None:
+        _end_check("Self-check stopped: the asset was deleted")
+        return
+    _check["round"] = n
+    _set_status(f"Checking... round {n}/{MAX_CHECK_ROUNDS}")
+    repo = _repo_path()
+    out = Path(repo) / "workspace" / "checks" / f"{_check['job_id']}_{n}.png"
+    try:
+        self_check.render_asset(asset, _check["view"], str(out), _check["aspect"])
+        render = base64.b64encode(out.read_bytes()).decode("ascii")
+    except (self_check.RenderError, OSError) as e:
+        _end_check(f"Self-check stopped: {e}")
+        return
+    body = {"job_id": _check["job_id"], "round": n, "render": render,
+            "parts": _refine_parts(asset)}
+    brief = get_brief()
+    if brief:
+        body["brief"] = brief
+    _active["job"] = client.start_job(
+        repo, json.dumps(body).encode(), _handle_refine, path="/api/refine", content_type="application/json",
+        terminal=client.TERMINAL + ("patch",))
+
+
+def _next_round():
+    _check["timer"] = None
+    if not _check["active"]:
+        return None
+    try:
+        _run_round()
+    except Exception as e:
+        _end_check(f"Self-check stopped: {type(e).__name__}: {e}")
+    return None
+
+
+def _handle_refine(event, data):
+    if not _check["active"]:
+        return
+    if event == "status":
+        return
+    _drop_job()  # the stream ends after patch/error
+    if event == "error":
+        _end_check(f"Self-check stopped: {data.get('message', 'unknown error')}")
+        return
+    if event != "patch":
+        return
+    _run["cost"] += data.get("cost_usd") or 0.0
+    n = _check["round"]
+    if data.get("match"):
+        _end_check("Self-check: matches the reference")
+        return
+    parts = data.get("parts") or []
+    if not parts:
+        _end_check("Self-check: no changes suggested")
+        return
+    asset = bpy.data.collections.get(_check["asset"])
+    if asset is None:
+        _end_check("Self-check stopped: the asset was deleted")
+        return
+    try:
+        applied, failed = apply_patch(asset, parts, data.get("job_id", _check["job_id"]))
+        bpy.context.view_layer.update()
+        msg = f"Round {n}: patched {', '.join(applied) or 'nothing'}"
+        if failed:
+            msg += " | kept old: " + "; ".join(failed)
+        if not applied or n >= MAX_CHECK_ROUNDS:  # nothing changed: another round would repeat the same critique
+            _end_check(msg)
+            return
+        _set_status(msg)
+        _check["built_msg"] = _check["built_msg"] + " | " + msg
+        _check["timer"] = _next_round
+        bpy.app.timers.register(_next_round, first_interval=0.1)
+    except Exception as e:
+        _end_check(f"Self-check stopped: {type(e).__name__}: {e}")
+
+
+def cancel_job():
+    """Stop the running job and/or self-check; the asset is kept."""
+    was_checking = _check["active"]
+    _hide_bed()
+    _drop_job()
+    _stop_check()
+    if was_checking:
+        clear_tray()
+    _set_status("Cancelled")
 
 
 def _handle_swap(event, data, coll_name, ctx):
@@ -493,6 +824,20 @@ class SALLIE_OT_swap_part(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class SALLIE_OT_cancel_job(bpy.types.Operator):
+    bl_idname = "sallie.cancel_job"
+    bl_label = "Cancel"
+    bl_description = "Cancel the running Sallie job or self-check (the asset built so far is kept)"
+
+    @classmethod
+    def poll(cls, context):
+        return is_working()
+
+    def execute(self, context):
+        cancel_job()
+        return {'FINISHED'}
+
+
 class SALLIE_OT_add_screenshot(bpy.types.Operator):
     bl_idname = "sallie.add_screenshot"
     bl_label = "Add Screenshot"
@@ -507,6 +852,56 @@ class SALLIE_OT_add_screenshot(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class SALLIE_OT_describe(bpy.types.Operator):
+    bl_idname = "sallie.describe"
+    bl_label = "Describe"
+    bl_description = "Analyse the staged reference into an editable build brief (then review it and press Generate 3D)"
+
+    def execute(self, context):
+        error = start_describe()
+        if error:
+            self.report({'ERROR'}, error)
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class SALLIE_OT_edit_brief(bpy.types.Operator):
+    bl_idname = "sallie.edit_brief"
+    bl_label = "Edit Brief"
+    bl_description = "Open the build brief in a Text Editor"
+
+    def execute(self, context):
+        text = bpy.data.texts.get(BRIEF_TEXT)
+        if text is None:
+            self.report({'ERROR'}, "No brief yet: press Describe")
+            return {'CANCELLED'}
+        window = context.window
+        area = next((a for a in window.screen.areas if a.type == 'TEXT_EDITOR'), None)
+        if area is None:
+            before = set(context.window_manager.windows)
+            with context.temp_override(window=window, area=context.area):
+                bpy.ops.wm.window_new()
+            new = [w for w in context.window_manager.windows if w not in before]
+            if not new:
+                self.report({'ERROR'}, "Could not open a Text Editor window")
+                return {'CANCELLED'}
+            area = new[0].screen.areas[0]
+            area.ui_type = 'TEXT_EDITOR'
+        area.spaces.active.text = text
+        area.tag_redraw()
+        return {'FINISHED'}
+
+
+class SALLIE_OT_clear_brief(bpy.types.Operator):
+    bl_idname = "sallie.clear_brief"
+    bl_label = "Clear Brief"
+    bl_description = "Discard the build brief"
+
+    def execute(self, context):
+        clear_brief()
+        return {'FINISHED'}
+
+
 class SALLIE_OT_remove_screenshot(bpy.types.Operator):
     bl_idname = "sallie.remove_screenshot"
     bl_label = "Remove Screenshot"
@@ -515,7 +910,10 @@ class SALLIE_OT_remove_screenshot(bpy.types.Operator):
     index: IntProperty()
 
     def execute(self, context):
-        remove_staged(self.index)
+        error = remove_staged(self.index)
+        if error:
+            self.report({'ERROR'}, error)
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 
@@ -526,6 +924,7 @@ class SALLIE_OT_clear_screenshots(bpy.types.Operator):
 
     def execute(self, context):
         clear_tray()
+        clear_brief()
         return {'FINISHED'}
 
 
@@ -832,7 +1231,8 @@ class SALLIE_OT_stop_web_app(bpy.types.Operator):
 _CLASSES = (SALLIE_OT_paste_screenshot, SALLIE_OT_swap_part, SALLIE_OT_add_screenshot,
             SALLIE_OT_add_image_file, SALLIE_OT_remove_screenshot, SALLIE_OT_clear_screenshots,
             SALLIE_OT_pick_light, SALLIE_OT_pick_light_point, SALLIE_OT_generate_lighting,
-            SALLIE_OT_open_web_app, SALLIE_OT_stop_web_app)
+            SALLIE_OT_open_web_app, SALLIE_OT_stop_web_app, SALLIE_OT_describe,
+            SALLIE_OT_edit_brief, SALLIE_OT_clear_brief, SALLIE_OT_cancel_job)
 
 
 def register():
@@ -844,6 +1244,9 @@ def register():
     WM.sallie_light_v = FloatProperty(name="Light V", min=0.0, max=1.0)
     WM.sallie_light_picked = BoolProperty(name="Light picked")
     WM.sallie_light_image = StringProperty(name="Light image", description="Staged PNG the light point was picked on")
+    WM.sallie_self_check = BoolProperty(
+        name="Self-check", default=True,
+        description="After building, render the asset, compare it with the reference and fix differences (up to 2 rounds)")
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(_on_load_pre)
@@ -855,6 +1258,7 @@ def unregister():
     job, _active["job"] = _active["job"], None
     if job is not None:
         job.cancel()
+    _stop_check()
     _hide_bed()
     _reset_pick()
     clear_tray()
@@ -862,36 +1266,6 @@ def unregister():
         bpy.utils.unregister_class(cls)
     WM = bpy.types.WindowManager
     del WM.sallie_light_image, WM.sallie_light_picked, WM.sallie_light_v, WM.sallie_light_u
-    del WM.sallie_prompt
+    del WM.sallie_prompt, WM.sallie_self_check
     del bpy.types.WindowManager.sallie_status
 
-
-def register():
-    bpy.types.WindowManager.sallie_status = StringProperty(name="Sallie status")
-    bpy.types.WindowManager.sallie_prompt = StringProperty(
-        name="Prompt", description="What to generate or change (used by Generate 3D and Swap Selected Part)")
-    WM = bpy.types.WindowManager
-    WM.sallie_light_u = FloatProperty(name="Light U", min=0.0, max=1.0)
-    WM.sallie_light_v = FloatProperty(name="Light V", min=0.0, max=1.0)
-    WM.sallie_light_picked = BoolProperty(name="Light picked")
-    WM.sallie_light_image = StringProperty(name="Light image", description="Staged PNG the light point was picked on")
-    for cls in _CLASSES:
-        bpy.utils.register_class(cls)
-    bpy.app.handlers.load_pre.append(_on_load_pre)
-
-
-def unregister():
-    if _on_load_pre in bpy.app.handlers.load_pre:
-        bpy.app.handlers.load_pre.remove(_on_load_pre)
-    job, _active["job"] = _active["job"], None
-    if job is not None:
-        job.cancel()
-    _hide_bed()
-    _reset_pick()
-    clear_tray()
-    for cls in reversed(_CLASSES):
-        bpy.utils.unregister_class(cls)
-    WM = bpy.types.WindowManager
-    del WM.sallie_light_image, WM.sallie_light_picked, WM.sallie_light_v, WM.sallie_light_u
-    del WM.sallie_prompt
-    del bpy.types.WindowManager.sallie_status

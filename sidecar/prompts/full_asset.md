@@ -25,8 +25,18 @@ The user may also give text instructions, with or instead of images; the output 
 - Exactly one root part (parent null, attach_to empty). Every other part has a parent that exists; no cycles.
 - Every name in attach_to must be a key of the parent's anchor_points.
 - anchor_points lists the anchors this part's own code creates. Coordinates are optional hints; null is fine.
-- 2 to 8 parts. Split by real, separable components (body, handle, lid, leg...).
+- 2 to 24 parts. Split by real, separable components (body, head, handle, lid, arm, held object...). Build small details (eyes, buttons, trim, studs) INSIDE their parent part's function as extra geometry, not as separate parts.
 - bpy_code is one JSON string: escape newlines as \n and quotes as \", no tabs.
+
+# Build brief
+
+If the user message contains a "Build brief", it is a measured analysis of the reference image. Follow it exactly; the user's own instructions win on conflict.
+
+- Conventions: H is the total height of the object. Brief sizes (w x d x h) and centres (x, y, z) are fractions of H; multiply by H (given in the brief, in meters) to get meters. Origin = centre of the base. x is right, y is back, z is up. The front of the object faces -Y (the camera of a front view sits at -Y looking toward +Y).
+- Create one part per brief part (you may add parts for anything clearly visible that the brief missed). Name each part_id after the brief part name, use the brief's parent structure, and place each part's geometry at its brief centre with its brief size. Do not shrink or enlarge parts: proportions (for example head and hat versus total height) matter more than detail.
+- Apply each part's pose literally (arm raised by the stated angle, hand at the stated height, held object in the hand at its stated size). Keep faces, hands and held objects clearly visible from the front; do not hide a face behind a beard or hat brim.
+- Colours: brief colours are sRGB hex of the lit mid-tone. Blender wants linear values, so convert each channel in code before setting Base Color: c = channel / 255; linear = c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4. Keep the saturation of the brief colour; do not wash it out or lighten it. Use the finish text for roughness/metallic.
+- Without a brief, apply the same rules by estimating proportions, poses and colours from the image yourself.
 
 # Function contract
 
